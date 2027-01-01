@@ -12,7 +12,7 @@
   <a href="https://tensorus.com"><img src="https://img.shields.io/badge/Platform-tensorus.com-173c2c?style=flat-square" alt="Tensorus Platform"></a>
   <a href="https://tensorus.com/academy"><img src="https://img.shields.io/badge/Learn-Tensorus_Academy-1d4ed8?style=flat-square" alt="Tensorus Academy"></a>
   <a href="https://tensorus.com/handbook"><img src="https://img.shields.io/badge/Docs-Developer_Handbook-245c44?style=flat-square" alt="Developer Handbook"></a>
-  <a href="https://pypi.org/project/tensorus/"><img src="https://img.shields.io/badge/PyPI-tensorus_0.2.0-0f766e?style=flat-square" alt="PyPI tensorus 0.2.0"></a>
+  <a href="https://pypi.org/project/tensorus/"><img src="https://img.shields.io/badge/PyPI-tensorus_0.2.1-0f766e?style=flat-square" alt="PyPI tensorus 0.2.1"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.12%2B-2563eb?style=flat-square" alt="Python 3.12+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="MIT License"></a>
 </p>

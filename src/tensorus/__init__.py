@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from tensorus.client import Client as Client
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 __all__ = ["Client", "__version__"]
 
 

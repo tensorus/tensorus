@@ -15,7 +15,7 @@ from tensorus.serialization import dump_npy, load_npy
 
 
 def test_sdk_package_exports_and_npy_roundtrip(tmp_path: Path) -> None:
-    assert tensorus.__version__ == "0.2.0"
+    assert tensorus.__version__ == "0.2.1"
     assert len([m for m in dir(Client) if not m.startswith("_")]) >= 380
     assert hasattr(Client, "agent_context_pack")
     assert hasattr(Client, "agent_sdk_primer")
