@@ -527,6 +527,12 @@ from tensorus.retention import (
     RetentionResource,
 )
 from tensorus.retirement_archive import RetirementArchiveSelection
+from tensorus.sdk_primer import (
+    MAX_AGENT_CONTEXT_PACK_BYTES,
+    MAX_SDK_PRIMER_BYTES,
+    AgentContextPack,
+    AgentSdkPrimer,
+)
 from tensorus.semantics import (
     MAX_SHARED_AXIS_QUERY_COORDINATE_VALUES,
     OVERLAP_CROSS_SNAPSHOT_QUERY_FORMAT,
@@ -1011,6 +1017,75 @@ class Client:
                 code="unsupported_feature",
             )
         return marker
+
+    def agent_sdk_primer(self) -> Record:
+        """Fetch a plain-language quickstart, 67-operation guide, and SDK recipes for AI agents."""
+        identity = self._checked_identity()
+        encoded = self._bounded_report(
+            "GET", "/v1/agent/sdk-primer", MAX_SDK_PRIMER_BYTES, "Agent SDK primer"
+        )
+        try:
+            raw = decode_unique_json(encoded)
+            primer = AgentSdkPrimer.model_validate_json(encoded, strict=True)
+            result = primer.model_dump(mode="json")
+            if not isinstance(raw, dict) or canonical_json(raw) != canonical_json(result):
+                raise ValueError("Agent SDK primer is not exact")
+        except (ValidationError, TensorusError, ValueError, TypeError, RecursionError) as exc:
+            raise TensorusError(
+                "The server returned an invalid agent SDK primer",
+                code="invalid_response",
+            ) from exc
+        if self._checked_identity() != identity:
+            raise Forbidden("The authenticated identity changed during primer inspection")
+        return result
+
+    def agent_context_pack(
+        self,
+        dataset: str | None = None,
+        *,
+        dataset_limit: int = 16,
+        tensor_limit: int = 20,
+    ) -> Record:
+        """Inspect permissions, budgets, write rules, and latest tensor axes in one bounded read."""
+        if type(dataset_limit) is not int or not 1 <= dataset_limit <= 25:
+            raise ValueError("dataset_limit must be an integer from 1 to 25")
+        if type(tensor_limit) is not int or not 1 <= tensor_limit <= 50:
+            raise ValueError("tensor_limit must be an integer from 1 to 50")
+        params: dict[str, str | int] = {
+            "dataset_limit": dataset_limit,
+            "tensor_limit": tensor_limit,
+        }
+        if dataset is not None:
+            if not isinstance(dataset, str) or not dataset.strip():
+                raise ValueError("dataset must be a non-empty dataset name")
+            params["dataset"] = dataset
+        identity = self._checked_identity()
+        encoded = self._bounded_report(
+            "GET",
+            "/v1/agent/context-pack",
+            MAX_AGENT_CONTEXT_PACK_BYTES,
+            "Agent context pack",
+            params=params,
+        )
+        try:
+            raw = decode_unique_json(encoded)
+            pack = AgentContextPack.model_validate_json(encoded, strict=True)
+            result = pack.model_dump(mode="json")
+            if (
+                not isinstance(raw, dict)
+                or canonical_json(raw) != canonical_json(result)
+                or pack.caller.tenant_id != identity.id
+                or pack.caller.key_id != identity.key_id
+            ):
+                raise ValueError("Agent context pack is not exact")
+        except (ValidationError, TensorusError, ValueError, TypeError, RecursionError) as exc:
+            raise TensorusError(
+                "The server returned an invalid agent context pack",
+                code="invalid_response",
+            ) from exc
+        if self._checked_identity() != identity:
+            raise Forbidden("The authenticated identity changed during context inspection")
+        return result
 
     def agent_proposal_budget(self) -> Record:
         """Inspect this scoped agent's committed-proposal allowance."""

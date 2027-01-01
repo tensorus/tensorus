@@ -9,12 +9,18 @@ import numpy as np
 import tensorus
 from tensorus import Client, sdk_cli
 from tensorus.arrays import array_checksum
+from tensorus.mcp_server import parse_mcp_profile
+from tensorus.sdk_primer import build_sdk_primer
 from tensorus.serialization import dump_npy, load_npy
 
 
 def test_sdk_package_exports_and_npy_roundtrip(tmp_path: Path) -> None:
     assert tensorus.__version__ == "0.2.0"
     assert len([m for m in dir(Client) if not m.startswith("_")]) >= 380
+    assert hasattr(Client, "agent_context_pack")
+    assert hasattr(Client, "agent_sdk_primer")
+    assert parse_mcp_profile("compact") == "compact"
+    assert build_sdk_primer()["all_67_operations_indexed"] is True
 
     arr = np.asarray([[1.25, -3.5], [0.0, 8.75]], dtype="float32")
     raw = dump_npy(arr)

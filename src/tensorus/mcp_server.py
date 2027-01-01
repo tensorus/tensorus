@@ -38,6 +38,7 @@ from tensorus.models import (
     WorkflowRun,
 )
 from tensorus.observation_scope import ObservationScopeVersion
+from tensorus.operation_contracts import operation_contract_matrix
 from tensorus.operations import ImportedFittedStateSelection
 from tensorus.plan_outcomes import PlanOutcomeVersion
 from tensorus.product_bundle_restore import ProductBundleRestoreRequest
@@ -68,6 +69,18 @@ from tensorus.validity import (
 from tensorus.validity_similarity import ValiditySnapshotSimilarityRequest
 
 MAX_MCP_NPY_RANGE_BYTES = 1024**2
+McpProfile = Literal["full", "compact"]
+
+
+def parse_mcp_profile(value: str | None) -> McpProfile:
+    """Validate TENSORUS_MCP_PROFILE strictly ('full' default, or 'compact')."""
+    if value is None or value == "full":
+        return "full"
+    if value == "compact":
+        return "compact"
+    raise RuntimeError("TENSORUS_MCP_PROFILE must be 'full' or 'compact'")
+
+
 DEFAULT_MCP_TENSOR_BYTES = 64 * 1024**2
 MAX_MCP_TENSOR_BYTES = 2 * 1024**3
 MAX_UPLOAD_CHUNK_BYTES = 8 * 1024**2
@@ -268,7 +281,9 @@ def create_server(
     enable_retirement_archive_export: bool = False,
     enable_product_bundle_export: bool = False,
     enable_history_payload_export: bool = False,
+    profile: McpProfile = "full",
 ) -> Any:
+    checked_profile = parse_mcp_profile(profile)
     unsupported_admin_mutations = [
         name
         for enabled, name in (
@@ -1798,16 +1813,216 @@ def create_server(
             require_scoped_mutator()
             return client.cancel_upload(str(upload_id))
 
-    return server
+    @server.tool(annotations=read_only)
+    def get_sdk_primer() -> dict[str, Any]:
+        """Plain-language quickstart, all 67 operation families, and Python SDK recipes."""
+        return client.agent_sdk_primer()
+
+    @server.tool(annotations=read_only)
+    def get_agent_context_pack(
+        dataset: str | None = None,
+        dataset_limit: Annotated[StrictInt, Field(ge=1, le=25)] = 16,
+        tensor_limit: Annotated[StrictInt, Field(ge=1, le=50)] = 20,
+    ) -> dict[str, Any]:
+        """One-shot permissions, budgets, write rules, and latest tensor axes without raw values."""
+        return client.agent_context_pack(
+            dataset=dataset,
+            dataset_limit=dataset_limit,
+            tensor_limit=tensor_limit,
+        )
+
+    if checked_profile == "full":
+        return server
+
+    compact = BoundedFastMCP("Tensorus")
+
+    @compact.tool(name="get_agent_context_pack", annotations=read_only)
+    def compact_get_agent_context_pack(
+        dataset: str | None = None,
+        dataset_limit: Annotated[StrictInt, Field(ge=1, le=25)] = 16,
+        tensor_limit: Annotated[StrictInt, Field(ge=1, le=50)] = 20,
+    ) -> dict[str, Any]:
+        """Inspect allowed actions, budgets, write rules, and latest tensor axes in one call."""
+        return client.agent_context_pack(
+            dataset=dataset,
+            dataset_limit=dataset_limit,
+            tensor_limit=tensor_limit,
+        )
+
+    @compact.tool(name="get_sdk_primer", annotations=read_only)
+    def compact_get_sdk_primer() -> dict[str, Any]:
+        """Read a plain-language guide to Tensorus concepts, 67 operations, and SDK recipes."""
+        return client.agent_sdk_primer()
+
+    @compact.tool(annotations=read_only)
+    async def search_capabilities(
+        query: str = "",
+        limit: Annotated[StrictInt, Field(ge=1, le=15)] = 6,
+    ) -> dict[str, Any]:
+        """Search enabled Tensorus tools and the 67 compute operations on demand."""
+        tokens = [tok for tok in query.lower().replace("_", " ").split() if tok]
+        all_tools = await server.list_tools()
+
+        def score_text(name: str, desc: str) -> int:
+            hay_name = name.lower()
+            hay_desc = desc.lower()
+            if not tokens:
+                return 1
+            score = 0
+            if query.lower() == hay_name:
+                score += 100
+            for tok in tokens:
+                if tok in hay_name:
+                    score += 10
+                if tok in hay_desc:
+                    score += 3
+            return score
+
+        ranked_tools = sorted(
+            (
+                (
+                    score_text(t.name, t.description or ""),
+                    t.name,
+                    (t.description or "").splitlines()[0] if t.description else "",
+                    t.inputSchema,
+                )
+                for t in all_tools
+            ),
+            key=lambda item: (-item[0], item[1]),
+        )
+        matching_tools = [
+            {"name": name, "summary": summary, "input_schema": schema}
+            for sc, name, summary, schema in ranked_tools
+            if sc > 0
+        ][:limit]
+
+        matrix = operation_contract_matrix()
+        ops_map = matrix.get("operations", {}) if isinstance(matrix, dict) else {}
+        ranked_ops = sorted(
+            ((score_text(op_name, str(spec)), op_name, spec) for op_name, spec in ops_map.items()),
+            key=lambda item: (-item[0], item[1]),
+        )
+        matching_ops = [
+            {"operation": op_name, "contract": spec} for sc, op_name, spec in ranked_ops if sc > 0
+        ][:limit]
+
+        return {
+            "query": query,
+            "total_enabled_tools": len(all_tools),
+            "matching_tools": matching_tools,
+            "matching_operations": matching_ops,
+            "plan_approval_exposed": False,
+        }
+
+    dispatch_annotations = (
+        mutation
+        if (enable_ingestion or enable_resumable_ingestion or enable_cancellation)
+        else (proposal if enable_proposals else read_only)
+    )
+
+    @compact.tool(annotations=dispatch_annotations)
+    async def call_verified_tool(
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Invoke any enabled Tensorus tool found via search_capabilities with full validation."""
+        enabled_names = {t.name for t in await server.list_tools()}
+        if tool_name not in enabled_names:
+            raise ValueError(f"Tool '{tool_name}' is unavailable or not enabled on this MCP bridge")
+        _, structured = await server.call_tool(tool_name, arguments or {})
+        if not isinstance(structured, dict):
+            raise ValueError("Verified tool returned an unexpected payload")
+        return structured
+
+    @compact.tool(annotations=read_only)
+    def inspect_tensor_version(version_id: UUID) -> dict[str, Any]:
+        """Read one tensor version's metadata, missing-value masks, and ancestor lineage."""
+        vid = str(version_id)
+        return {
+            "version": client.version(vid),
+            "validity_bindings": client.validity_bindings(vid),
+            "lineage": client.lineage(vid),
+        }
+
+    @compact.tool(name="explain_plan", annotations=read_only)
+    def compact_explain_plan(definition: dict[str, Any]) -> dict[str, Any]:
+        """Dry-run a PlanDefinition to check output shapes, dtypes, and cost before proposing."""
+        return client.explain(PlanDefinition.model_validate(definition))
+
+    @compact.tool(annotations=read_only)
+    def get_plan_and_receipt(
+        plan_id: UUID,
+        include_receipt: StrictBool = False,
+    ) -> dict[str, Any]:
+        """Check a plan's approval/execution status and optionally verify its output receipt."""
+        pid = str(plan_id)
+        plan = client.plan(pid)
+        receipt = client.receipt(pid) if include_receipt else None
+        return {
+            "plan": plan,
+            "receipt": receipt,
+        }
+
+    if enable_proposals:
+
+        @compact.tool(name="propose_plan", annotations=proposal)
+        def compact_propose_plan(
+            definition: dict[str, Any],
+            idempotency_key: str | None = None,
+        ) -> dict[str, Any]:
+            """Submit a verified PlanDefinition for human approval on its exact plan_hash."""
+            require_scoped_mutator()
+            created = client.propose(
+                PlanDefinition.model_validate(definition),
+                idempotency_key=idempotency_key,
+            )
+            return {
+                **created,
+                "approval_required": True,
+                "approval_guide": (
+                    "This plan stays in 'proposed' status until a workspace reviewer approves "
+                    "its exact plan_hash via console, SDK, or HTTP."
+                ),
+            }
+
+    if enable_ingestion:
+
+        @compact.tool(annotations=mutation)
+        def ingest_small_tensor(
+            dataset: str,
+            name: str,
+            data: JsonValue,
+            dtype: DType = DType.float32,
+            metadata: dict[str, JsonValue] | None = None,
+            expected_version: StrictInt | None = None,
+            idempotency_key: str | None = None,
+        ) -> dict[str, Any]:
+            """Ingest a small array (<=4,096 elements) as a new immutable tensor version."""
+            attributes = metadata if metadata is not None else {}
+            _validate_ingestion(data, dtype, attributes)
+            require_scoped_mutator()
+            return client.put(
+                dataset,
+                name,
+                data,
+                dtype=dtype,
+                metadata=attributes,
+                expected_version=expected_version,
+                idempotency_key=idempotency_key,
+            )
+
+    return compact
 
 
 def run() -> None:
     url, key = os.environ.get("TENSORUS_URL"), os.environ.get("TENSORUS_API_KEY")
     if not url or not key:
         raise RuntimeError("Set TENSORUS_URL and TENSORUS_API_KEY for the authenticated MCP bridge")
+    profile = parse_mcp_profile(os.environ.get("TENSORUS_MCP_PROFILE"))
     with Client(url, key, max_tensor_bytes=_mcp_tensor_byte_limit()) as client:
         create_server(
             client,
+            profile=profile,
             enable_proposals=os.environ.get("TENSORUS_MCP_ENABLE_PROPOSALS") == "1",
             enable_ingestion=os.environ.get("TENSORUS_MCP_ENABLE_INGESTION") == "1",
             enable_cancellation=os.environ.get("TENSORUS_MCP_ENABLE_CANCELLATION") == "1",

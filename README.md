@@ -33,7 +33,7 @@ Tables have data warehouses. 1D embeddings have vector databases. Yet the **mult
 | :--- | :--- |
 | **Native N-Dimensional Storage** | Store, slice, and stream arrays up to 16 dimensions with exact shapes, dtypes, physical units, coordinates, and lossless `SHA-256` integrity—never flattened into rows. |
 | **Git-Like Versions & Snapshots** | Every update creates an immutable version. Freeze whole datasets into **Snapshots** and **Data Products** so any experiment or release is 100% reproducible months later. |
-| **Safe AI Agent Collaboration** | Connect **Claude, Cursor, or custom MCP agents** with scoped, expiring permissions. Agents explore data and **propose** structured plans; execution happens only after **explicit approval**. |
+| **Safe AI Agent Collaboration** | Connect **Claude, ChatGPT, Gemini, Cursor, or custom MCP agents** via zero-install remote HTTP (`/v1/mcp`) or compact local `stdio`, inspect datasets in one call (`agent_context_pack`), and keep human approval mandatory on every `plan_hash`. |
 | **Leak-Free Quality & Evaluation** | Pair tensors with boolean **validity masks** to keep missing or noisy values out of scaling and statistics, and gate new embeddings or outputs against golden references. |
 
 <br/>
@@ -131,13 +131,21 @@ with Client("https://api.tensorus.com", api_key="tns_...") as client:
 
 ## Ecosystem Integrations
 
-### 1. AI Agents via MCP (`tensorus[mcp]`)
+### 1. AI Agents via Remote HTTP MCP, Compact `stdio`, & One-Shot Context
 
-Give **Claude Desktop, Claude Code, Cursor**, or custom MCP agents governed access to your workspace—without exposing unrestricted write keys or running arbitrary code:
+Give **Claude, ChatGPT Workspace Agents, Gemini Agent, Cursor**, or custom coding agents governed access to your workspace—without exposing unrestricted write keys, wasting context tokens, or running arbitrary code on the server:
 
-- **Safe by default:** Read-only discovery, tensor metadata, window previews, and dry-run `explain` checks work out of the box.
-- **Scoped delegation:** Plan proposals require an explicit opt-in (`TENSORUS_MCP_ENABLE_PROPOSALS=1`) and a dataset/budget-scoped grant key.
-- **Human-in-the-loop:** Plan approval (`Client.approve`) and workspace administration are never exposed over MCP.
+- **One-shot dataset context (`client.agent_context_pack`):** Returns allowed actions per dataset, remaining agent budgets, active write rules, and latest tensor shapes, axes, units, and missing-value mask counts in a single bounded read (`<= 64 KiB`) without disclosing raw array values.
+- **Plain-language SDK primer (`client.agent_sdk_primer`):** A compact (`~1.6k` tokens) reference explaining Tensorus core concepts, all 67 verified compute operations, and executable `PlanDefinition` recipes for coding agents with local Python sandboxes.
+- **Zero-install Stateless HTTP MCP (`POST /v1/mcp`):** Point cloud or desktop MCP hosts directly to `https://tensorus.com/v1/mcp` (`2025-11-25` & `2026-07-28` compatible) with a scoped `Bearer` grant—tools automatically prune to your grant's permitted actions.
+- **95%-smaller Compact `stdio` (`TENSORUS_MCP_PROFILE=compact`):** Cuts initial `tools/list` schema overhead from `~30k` tokens down to `~1.1k–1.6k` tokens with on-demand `search_capabilities` and `call_verified_tool`.
+- **Human-in-the-loop always (`plan_approval_exposed: false`):** Plan approval (`Client.approve`) and workspace administration are never exposed over any MCP surface.
+
+```bash
+# Option A — Zero-install remote Stateless HTTP MCP (Claude Code example):
+claude mcp add --transport http tensorus https://tensorus.com/v1/mcp \
+  --header "Authorization: Bearer tns_your_scoped_agent_grant_key"
+```
 
 ```json
 {
@@ -145,8 +153,9 @@ Give **Claude Desktop, Claude Code, Cursor**, or custom MCP agents governed acce
     "tensorus": {
       "command": "tensorus-mcp",
       "env": {
-        "TENSORUS_URL": "https://api.tensorus.com",
+        "TENSORUS_URL": "https://tensorus.com",
         "TENSORUS_API_KEY": "tns_your_scoped_agent_grant_key",
+        "TENSORUS_MCP_PROFILE": "compact",
         "TENSORUS_MCP_ENABLE_PROPOSALS": "1"
       }
     }

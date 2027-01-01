@@ -48,6 +48,7 @@ CONTROL_REQUEST_ROUTES: dict[str, tuple[str, ...]] = {
         "/v1/plans/{plan_id}/usage-adjustments",
         "/v1/restore-bundles/name-occupancy",
         "/v1/waitlist",
+        "/v1/academy/telemetry",
         "/v1/operator/waitlist/{entry_id}/approve",
         "/v1/operator/waitlist/{entry_id}/decline",
     ),
